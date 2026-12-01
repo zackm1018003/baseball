@@ -266,6 +266,43 @@ export function PitchMovementChart({
     return { x1: cx, y1: cy, x2: cx + dx, y2: cy - dy };
   })() : null;
 
+  // ── Density-aware styling ──────────────────────────────────────────────────
+  // Daily cards (≤ ~120 pitches) keep the original look. Season/multi-game cards
+  // with hundreds of pitches get smaller, translucent dots with a light outline
+  // so clusters read as shapes instead of a solid blob, plus an average marker
+  // per pitch type drawn on top.
+  const toPx = (d: RawDot) => cx + d.hb * dir * scale;
+  const toPy = (d: RawDot) => cy - d.ivb * scale;
+  const inPlot = (px: number, py: number) =>
+    px >= ox && px <= ox + plotSize && py >= oy && py <= oy + plotSize;
+
+  const DENSE_AT = 120;
+  const n = rawDots.length;
+  const dense = n > DENSE_AT;
+  const t = dense ? Math.sqrt(DENSE_AT / n) : 1;          // 1 → 0 as count grows
+  const dotR = dense ? Math.max(2.4, 4 * t) : 4;
+  const dotFillOpacity = dense ? Math.max(0.45, Math.min(0.85, t * 1.1)) : 0.99;
+  const dotStroke = dense ? '#ffffff' : '#000000';
+  const dotStrokeWidth = dense ? 0.5 : 0.8;
+
+  const averages = dense ? (() => {
+    const g: Record<string, { hb: number; ivb: number; count: number }> = {};
+    for (const d of rawDots) {
+      if (!g[d.pitchType]) g[d.pitchType] = { hb: 0, ivb: 0, count: 0 };
+      g[d.pitchType].hb += d.hb;
+      g[d.pitchType].ivb += d.ivb;
+      g[d.pitchType].count++;
+    }
+    return Object.entries(g)
+      .map(([type, s]) => {
+        const px = cx + (s.hb / s.count) * dir * scale;
+        const py = cy - (s.ivb / s.count) * scale;
+        return { type, px, py, count: s.count };
+      })
+      .filter(a => inPlot(a.px, a.py))
+      .sort((a, b) => a.count - b.count); // most-used drawn last (on top)
+  })() : [];
+
   return (
     <div className="flex justify-center">
       <svg width={size} height={size} className="bg-white">
@@ -370,17 +407,17 @@ export function PitchMovementChart({
         {/* One dot per actual pitch — clipped to plot area */}
         {/* Multiply hb by dir so arm-side pitches plot LEFT for LHP, RIGHT for RHP */}
         {rawDots.map((dot, i) => {
-          const px = cx + dot.hb * dir * scale;
-          const py = cy - dot.ivb * scale;
-          if (px < ox || px > ox + plotSize || py < oy || py > oy + plotSize) return null;
+          const px = toPx(dot);
+          const py = toPy(dot);
+          if (!inPlot(px, py)) return null;
           const isOverridden = pitchOverrides?.[i] !== undefined;
           const handleClick = (e: React.MouseEvent) => {
             e.stopPropagation();
             const THRESHOLD = 8;
             const nearbyIndices = rawDots.reduce<number[]>((acc, d, j) => {
-              const dpx = cx + d.hb * dir * scale;
-              const dpy = cy - d.ivb * scale;
-              if (dpx < ox || dpx > ox + plotSize || dpy < oy || dpy > oy + plotSize) return acc;
+              const dpx = toPx(d);
+              const dpy = toPy(d);
+              if (!inPlot(dpx, dpy)) return acc;
               if (Math.sqrt((px - dpx) ** 2 + (py - dpy) ** 2) <= THRESHOLD) acc.push(j);
               return acc;
             }, []);
@@ -388,12 +425,24 @@ export function PitchMovementChart({
           };
           return (
             <g key={i} onClick={handleClick} style={{ cursor: onDotClick ? 'pointer' : 'default' }}>
-              <circle cx={px} cy={py} r="9" fill="transparent" />
-              <circle cx={px} cy={py} r="4" fill={pitchColors(dot.pitchType).color} opacity="0.99" stroke="#000000" strokeWidth="0.8" />
+              {onDotClick && <circle cx={px} cy={py} r={dense ? 5 : 9} fill="transparent" />}
+              <circle
+                cx={px} cy={py} r={dotR}
+                fill={pitchColors(dot.pitchType).color} fillOpacity={dotFillOpacity}
+                stroke={dotStroke} strokeWidth={dotStrokeWidth} strokeOpacity={dense ? 0.7 : 1}
+              />
               {isOverridden && <circle cx={px} cy={py} r="7" fill="none" stroke="#3b82f6" strokeWidth="1.5" strokeDasharray="3,2" opacity="0.9" />}
             </g>
           );
         })}
+
+        {/* Per-pitch-type average markers (dense charts only) — click-through */}
+        {averages.map(a => (
+          <g key={`avg-${a.type}`} style={{ pointerEvents: 'none' }}>
+            <circle cx={a.px} cy={a.py} r="7.5" fill="#ffffff" />
+            <circle cx={a.px} cy={a.py} r="6" fill={pitchColors(a.type).color} stroke="#000000" strokeWidth="1.5" />
+          </g>
+        ))}
       </svg>
     </div>
   );
