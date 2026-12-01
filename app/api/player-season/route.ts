@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { xwobaConFromEvLa, WOBA_BB, WOBA_HBP } from '@/app/lib/xwobacon';
+import { LIDOM_ID_TO_ABBR } from '@/lib/resolve-team-abbr';
+import { getMLBTeamAbbrFromLogoId } from '@/lib/mlb-team-logos';
 
 export const maxDuration = 60;
 
@@ -849,7 +851,7 @@ export async function GET(request: NextRequest) {
     // Winter-league clubs (LIDOM, AFL…) report a non-MLB parentOrgId (e.g. 11), which
     // isn't a real team logo — use the player's own MLB organization instead.
     const isWinter = activeSportId === 17 || activeSportId === LIDOM_ID;
-    const teamLogoId: number | null =
+    const rawLogoId: number | null =
       // MiLB teams: parentOrgId points to the parent MLB club
       (isWinter ? 0 : Number(t?.parentOrgId || 0)) ||
       // MLB teams: sport.id === 1, use the team's own id
@@ -858,6 +860,13 @@ export async function GET(request: NextRequest) {
       Number(person?.currentTeam?.parentOrgId || 0) ||
       (person?.currentTeam?.sport?.id === 1 ? Number(person?.currentTeam?.id || 0) || null : null) ||
       null;
+    // Winter leagues: only keep the logo if it's a real MLB club. A player with no MLB org
+    // (e.g. a LIDOM veteran) falls back to his LIDOM club's abbreviation, which the card
+    // maps to that club's logo and colors.
+    const teamLogoId: number | null =
+      isWinter && !getMLBTeamAbbrFromLogoId(rawLogoId) ? null : rawLogoId;
+    const teamOut: string | null =
+      team ?? (isWinter && !teamLogoId ? (LIDOM_ID_TO_ABBR[splitTeamId ?? -1] ?? null) : null);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const allSplits: any[] = (activeLog?.stats?.[0]?.splits ?? []).filter(keepLeague);
@@ -1009,7 +1018,7 @@ export async function GET(request: NextRequest) {
       level,
       activeSportId,
       availableLevels,
-      team,
+      team: teamOut,
       teamLogoId,
       totals: seasonStat ? {
         pa, ab, h,

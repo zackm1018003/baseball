@@ -1680,8 +1680,9 @@ export default function HitterSeasonPage({ params }: SeasonPageProps) {
                 </select>
               </div>
 
-              {/* Level switcher — only shown when player has stats at multiple levels */}
-              {!loading && (data?.availableLevels?.length ?? 0) > 1 && (
+              {/* Level switcher — shown when player has stats at multiple levels, and always
+                  when LIDOM is one of them so LIDOM-only cards are clearly labeled */}
+              {!loading && ((data?.availableLevels?.length ?? 0) > 1 || data?.availableLevels?.some(lv => lv.label === 'LIDOM')) && (
                 <div className="flex items-center gap-1 mt-2 flex-wrap">
                   {data!.availableLevels.map(lv => {
                     const active = lv.sportId === (data?.activeSportId ?? 1);
