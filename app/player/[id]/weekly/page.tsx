@@ -153,73 +153,84 @@ function HitterZoneChart({ rawDots, heightIn }: { rawDots: HitterRawDot[]; heigh
 
   return (
     <svg width={size} height={size} style={{ background: '#f5f3ef' }}>
-      <defs>
-        <linearGradient id="wfireGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#ff2200"/><stop offset="50%" stopColor="#ff8800"/><stop offset="100%" stopColor="#ffdd00"/>
-        </linearGradient>
-      </defs>
       <text x={size/2} y={18} textAnchor="middle" fontSize="10" fontWeight="600" fill="#111827">Pitches Seen</text>
       <rect x={szLeft} y={szTop} width={szRight-szLeft} height={szBot-szTop} fill="rgba(0,0,0,0.06)" stroke="#000" strokeWidth="2"/>
       {[1,2].map(i=><line key={`v${i}`} x1={szLeft+thirdW*i} y1={szTop} x2={szLeft+thirdW*i} y2={szBot} stroke="#00000033" strokeWidth="0.75"/>)}
       {[1,2].map(i=><line key={`h${i}`} x1={szLeft} y1={szTop+thirdH*i} x2={szRight} y2={szTop+thirdH*i} stroke="#00000033" strokeWidth="0.75"/>)}
       {(() => {
-        // Density-aware styling: a single game keeps the original look; a week's
-        // worth of pitches gets smaller, lighter takes/swings so the zone doesn't
-        // turn into a blob, and the notable events (whiffs, 95+ EV, barrels) are
-        // drawn last so they always sit on top.
-        const DENSE_AT = 60;
-        const n = rawDots.length;
-        const dense = n > DENSE_AT;
-        const t = dense ? Math.sqrt(DENSE_AT / n) : 1;
-        const dotR = dense ? Math.max(2.8, 3.5 * t) : 3.5;
-        const swingOpacity = dense ? Math.max(0.6, Math.min(0.8, t * 1.1)) : 0.8;
-        const takeOpacity  = dense ? Math.max(0.4, Math.min(0.75, t)) : 0.75;
-        const xS   = dense ? Math.max(3.5, 4 * t) : 4;
-        const xOut = dense ? 3.5 : 4, xIn = dense ? 2.2 : 2.5;
-        const fs   = dense ? Math.max(10.5, 12 * t) : 12;
-
-        const layer = (d: HitterRawDot) =>
-          d.isBarrel ? 4
-          : d.isSwing && !d.isWhiff && d.exitVelo !== null && d.exitVelo >= 95 ? 3
-          : d.isWhiff ? 2
-          : d.isTake ? 0 : 1;
-        const ordered = rawDots.map((d, i) => ({ d, i })).sort((a, b) => layer(a.d) - layer(b.d));
-
-        return ordered.map(({ d: dot, i }) => {
-          const cx = toSvgX(dot.px), cy = toSvgY(dot.pz);
-          const col = pitchColors(dot.pitchType).color;
-          let visual: React.ReactNode;
-          if (dot.isWhiff) {
-            const s = xS;
-            visual = (<><line x1={cx-s} y1={cy-s} x2={cx+s} y2={cy+s} stroke="#000" strokeWidth={xOut} opacity="0.9"/>
-              <line x1={cx+s} y1={cy-s} x2={cx-s} y2={cy+s} stroke="#000" strokeWidth={xOut} opacity="0.9"/>
-              <line x1={cx-s} y1={cy-s} x2={cx+s} y2={cy+s} stroke={col} strokeWidth={xIn} opacity="0.95"/>
-              <line x1={cx+s} y1={cy-s} x2={cx-s} y2={cy+s} stroke={col} strokeWidth={xIn} opacity="0.95"/></>);
-          } else if (dot.isBarrel) {
-            visual = (<><text x={cx} y={cy+fs*0.4} textAnchor="middle" fontSize={fs} fontWeight="bold" fill="#000" stroke="#000" strokeWidth={dense ? 3 : 4} strokeLinejoin="round" opacity="0.9">B</text>
-              <text x={cx} y={cy+fs*0.4} textAnchor="middle" fontSize={fs} fontWeight="bold" fill="url(#wfireGrad)" opacity="0.95">B</text></>);
-          } else if (dot.isSwing && !dot.isWhiff && dot.exitVelo !== null && dot.exitVelo >= 95) {
-            visual = <text x={cx} y={cy+fs*0.4} textAnchor="middle" fontSize={fs} opacity="0.95">🔥</text>;
-          } else if (dot.isTake) {
-            visual = <circle cx={cx} cy={cy} r={dotR} fill="none" stroke={col} strokeWidth={dense ? 1.1 : 1.5} opacity={takeOpacity}/>;
-          } else {
-            visual = <circle cx={cx} cy={cy} r={dotR} fill={col} fillOpacity={swingOpacity} stroke="#000" strokeWidth={dense ? 0.5 : 0.6} strokeOpacity={dense ? 0.5 : 0.8}/>;
+        // Heat map of swing results. Every swing spreads a soft blob of weight
+        // around where it crossed the plate; whiffs add to the "blue" weight and
+        // contact (fouls + balls in play) adds to the "red" weight. Each grid
+        // cell is colored by its whiff rate vs. a ~25% league-average baseline
+        // (white = average, blue = whiffs more, red = makes more contact) and
+        // made more solid where he swings more often. Where a good share of his
+        // swings are barrels, the color shifts to purple.
+        const swings = rawDots.filter(d => d.isSwing || d.isWhiff);
+        if (swings.length === 0) return null;
+        const N = 48;                                   // grid cells per side
+        const cw = w / N, ch = h / N;
+        const bw = 0.28;                                // smoothing radius (ft)
+        const cells: { x: number; y: number; whiff: number; contact: number; barrel: number }[] = [];
+        let maxTot = 0;
+        for (let gy = 0; gy < N; gy++) {
+          for (let gx = 0; gx < N; gx++) {
+            const fx = xMin + ((gx + 0.5) / N) * (xMax - xMin);
+            const fz = zMax - ((gy + 0.5) / N) * (zMax - zMin);
+            let wh = 0, co = 0, br = 0;
+            for (const d of swings) {
+              const dx = d.px - fx, dz = d.pz - fz;
+              const k = Math.exp(-(dx * dx + dz * dz) / (2 * bw * bw));
+              if (d.isWhiff) wh += k; else co += k;
+              if (d.isBarrel) br += k;
+            }
+            const tot = wh + co;
+            if (tot > maxTot) maxTot = tot;
+            cells.push({ x: pad + gx * cw, y: pad + gy * ch, whiff: wh, contact: co, barrel: br });
           }
-          return <g key={i}>{visual}</g>;
-        });
+        }
+        const mix = (a: number[], b: number[], t: number) =>
+          `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',')})`;
+        const WHITE = [255, 255, 255], BLUE = [37, 99, 235], RED = [220, 38, 38], PURPLE = [126, 34, 206];
+        return (
+          <>
+            <defs>
+              <filter id="wheatBlur" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="6"/></filter>
+            </defs>
+            <g filter="url(#wheatBlur)">
+              {cells.map((c, i) => {
+                const tot = c.whiff + c.contact;
+                const dens = maxTot > 0 ? tot / maxTot : 0;
+                if (dens < 0.03) return null;
+                const whiffRate = c.whiff / tot;
+                const AVG = 0.25;
+                const base = whiffRate >= AVG
+                  ? mix(WHITE, BLUE, Math.min(1, (whiffRate - AVG) / 0.3))   // 55%+ whiff = full blue
+                  : mix(WHITE, RED,  Math.min(1, (AVG - whiffRate) / AVG));  // 0% whiff  = full red
+                // Barrel share of swings: 0 → no tint, 20%+ → full purple
+                const pT = Math.min(1, (c.barrel / tot) / 0.2);
+                const baseRgb = base.slice(4, -1).split(',').map(Number);
+                const fill = pT > 0.02 ? mix(baseRgb, PURPLE, pT) : base;
+                return <rect key={i} x={c.x} y={c.y} width={cw + 0.5} height={ch + 0.5} fill={fill} opacity={Math.min(0.9, Math.pow(dens, 0.55) * 0.95)}/>;
+              })}
+            </g>
+            {/* redraw the zone on top of the heat */}
+            <rect x={szLeft} y={szTop} width={szRight-szLeft} height={szBot-szTop} fill="none" stroke="#000" strokeWidth="2"/>
+            {[1,2].map(i=><line key={`hv${i}`} x1={szLeft+thirdW*i} y1={szTop} x2={szLeft+thirdW*i} y2={szBot} stroke="#00000040" strokeWidth="0.75"/>)}
+            {[1,2].map(i=><line key={`hh${i}`} x1={szLeft} y1={szTop+thirdH*i} x2={szRight} y2={szTop+thirdH*i} stroke="#00000040" strokeWidth="0.75"/>)}
+          </>
+        );
       })()}
-      {(() => { const lx=(size-188)/2; return (<>
-        <circle cx={lx+4} cy={size-10} r="3" fill="#555" opacity="0.8"/>
-        <text x={lx+10} y={size-7} fontSize="7.5" fill="#000">swing</text>
-        <circle cx={lx+42} cy={size-10} r="3" fill="none" stroke="#555" strokeWidth="1.5"/>
-        <text x={lx+48} y={size-7} fontSize="7.5" fill="#000">take</text>
-        <line x1={lx+75} y1={size-14} x2={lx+81} y2={size-7} stroke="#555" strokeWidth="1.5"/>
-        <line x1={lx+81} y1={size-14} x2={lx+75} y2={size-7} stroke="#555" strokeWidth="1.5"/>
-        <text x={lx+85} y={size-7} fontSize="7.5" fill="#000">whiff</text>
-        <text x={lx+114} y={size-7} fontSize="7.5" fontWeight="bold" fill="url(#wfireGrad)" stroke="#000" strokeWidth="2" strokeLinejoin="round" paintOrder="stroke">B</text>
-        <text x={lx+122} y={size-7} fontSize="7.5" fill="#000">barrel</text>
-        <text x={lx+152} y={size-7} fontSize="7.5">🔥</text>
-        <text x={lx+160} y={size-7} fontSize="7.5" fill="#000">95+ev</text>
+      {(() => { const lw = 120, lx = (size - lw - 60) / 2, ly = size - 16; return (<>
+        <defs>
+          <linearGradient id="wheatLegend" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="rgb(37,99,235)"/><stop offset="50%" stopColor="#fff"/><stop offset="100%" stopColor="rgb(220,38,38)"/>
+          </linearGradient>
+        </defs>
+        <text x={lx - 4} y={ly + 7} fontSize="7.5" textAnchor="end" fill="#000">whiff</text>
+        <rect x={lx} y={ly} width={lw} height={9} fill="url(#wheatLegend)" stroke="#00000055" strokeWidth="0.5"/>
+        <text x={lx + lw + 4} y={ly + 7} fontSize="7.5" fill="#000">contact</text>
+        <rect x={lx + lw + 40} y={ly} width={9} height={9} fill="rgb(126,34,206)"/>
+        <text x={lx + lw + 52} y={ly + 7} fontSize="7.5" fill="#000">barrel</text>
       </>); })()}
     </svg>
   );
