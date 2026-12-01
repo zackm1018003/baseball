@@ -1364,6 +1364,7 @@ export default function HitterSeasonPage({ params }: SeasonPageProps) {
   const [error, setError]           = useState<string | null>(null);
   const [imageError, setImageError] = useState(0);
   const [filterHR, setFilterHR]     = useState(false);
+  const [showSplits, setShowSplits] = useState(false); // platoon splits hidden until toggled
 
   // Dynamic EV baselines — start with derived estimates, replace with real data on mount
   const [mlbEv90Base,    setMlbEv90Base]    = useState<{ mean: number; std: number }>({ mean: 107.0, std: 3.5 });
@@ -1836,8 +1837,24 @@ export default function HitterSeasonPage({ params }: SeasonPageProps) {
             </div>
           )}
 
-          {/* PLATOON SPLITS — own box + header */}
+          {/* PLATOON SPLITS — hidden by default; toggle button (not included in PNG/copy exports) */}
           {!loading && data?.splits && (data.splits.vsLHP || data.splits.vsRHP) && (
+            <div className="export-ignore flex justify-center mb-3">
+              <button
+                onClick={() => setShowSplits(v => !v)}
+                style={{
+                  fontSize: 10, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase',
+                  padding: '3px 10px', borderRadius: 2, cursor: 'pointer',
+                  background: showSplits ? '#ff2d2d' : (light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)'),
+                  color: showSplits ? '#fff' : (light ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.55)'),
+                  border: showSplits ? '1px solid #ff2d2d' : (light ? '1px solid rgba(0,0,0,0.18)' : '1px solid rgba(255,255,255,0.12)'),
+                }}
+              >
+                {showSplits ? 'Hide Platoon Splits' : 'Show Platoon Splits'}
+              </button>
+            </div>
+          )}
+          {showSplits && !loading && data?.splits && (data.splits.vsLHP || data.splits.vsRHP) && (
             <div className="w-full max-w-full mx-auto mb-3" style={th.statsBoxStyle}>
               <div className={`font-display italic text-[13px] uppercase tracking-widest text-center py-2 border-b ${th.border}`} style={{ background: th.banner, color: light ? '#ffffff' : '#ff2d2d', fontWeight: 900 }}>
                 Platoon Splits
