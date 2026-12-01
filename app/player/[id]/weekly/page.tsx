@@ -162,28 +162,52 @@ function HitterZoneChart({ rawDots, heightIn }: { rawDots: HitterRawDot[]; heigh
       <rect x={szLeft} y={szTop} width={szRight-szLeft} height={szBot-szTop} fill="rgba(0,0,0,0.06)" stroke="#000" strokeWidth="2"/>
       {[1,2].map(i=><line key={`v${i}`} x1={szLeft+thirdW*i} y1={szTop} x2={szLeft+thirdW*i} y2={szBot} stroke="#00000033" strokeWidth="0.75"/>)}
       {[1,2].map(i=><line key={`h${i}`} x1={szLeft} y1={szTop+thirdH*i} x2={szRight} y2={szTop+thirdH*i} stroke="#00000033" strokeWidth="0.75"/>)}
-      {rawDots.map((dot, i) => {
-        const cx = toSvgX(dot.px), cy = toSvgY(dot.pz);
-        const col = pitchColors(dot.pitchType).color;
-        let visual: React.ReactNode;
-        if (dot.isWhiff) {
-          const s = 4;
-          visual = (<><line x1={cx-s} y1={cy-s} x2={cx+s} y2={cy+s} stroke="#000" strokeWidth={4} opacity="0.9"/>
-            <line x1={cx+s} y1={cy-s} x2={cx-s} y2={cy+s} stroke="#000" strokeWidth={4} opacity="0.9"/>
-            <line x1={cx-s} y1={cy-s} x2={cx+s} y2={cy+s} stroke={col} strokeWidth={2.5} opacity="0.95"/>
-            <line x1={cx+s} y1={cy-s} x2={cx-s} y2={cy+s} stroke={col} strokeWidth={2.5} opacity="0.95"/></>);
-        } else if (dot.isBarrel) {
-          visual = (<><text x={cx} y={cy+5} textAnchor="middle" fontSize={12} fontWeight="bold" fill="#000" stroke="#000" strokeWidth="4" strokeLinejoin="round" opacity="0.9">B</text>
-            <text x={cx} y={cy+5} textAnchor="middle" fontSize={12} fontWeight="bold" fill="url(#wfireGrad)" opacity="0.95">B</text></>);
-        } else if (dot.isSwing && !dot.isWhiff && dot.exitVelo !== null && dot.exitVelo >= 95) {
-          visual = <text x={cx} y={cy+5} textAnchor="middle" fontSize={12} opacity="0.95">🔥</text>;
-        } else if (dot.isTake) {
-          visual = <circle cx={cx} cy={cy} r={3.5} fill="none" stroke={col} strokeWidth="1.5" opacity="0.75"/>;
-        } else {
-          visual = <circle cx={cx} cy={cy} r={3.5} fill={col} stroke="#000" strokeWidth="0.6" opacity="0.8"/>;
-        }
-        return <g key={i}>{visual}</g>;
-      })}
+      {(() => {
+        // Density-aware styling: a single game keeps the original look; a week's
+        // worth of pitches gets smaller, lighter takes/swings so the zone doesn't
+        // turn into a blob, and the notable events (whiffs, 95+ EV, barrels) are
+        // drawn last so they always sit on top.
+        const DENSE_AT = 60;
+        const n = rawDots.length;
+        const dense = n > DENSE_AT;
+        const t = dense ? Math.sqrt(DENSE_AT / n) : 1;
+        const dotR = dense ? Math.max(2.8, 3.5 * t) : 3.5;
+        const swingOpacity = dense ? Math.max(0.6, Math.min(0.8, t * 1.1)) : 0.8;
+        const takeOpacity  = dense ? Math.max(0.4, Math.min(0.75, t)) : 0.75;
+        const xS   = dense ? Math.max(3.5, 4 * t) : 4;
+        const xOut = dense ? 3.5 : 4, xIn = dense ? 2.2 : 2.5;
+        const fs   = dense ? Math.max(10.5, 12 * t) : 12;
+
+        const layer = (d: HitterRawDot) =>
+          d.isBarrel ? 4
+          : d.isSwing && !d.isWhiff && d.exitVelo !== null && d.exitVelo >= 95 ? 3
+          : d.isWhiff ? 2
+          : d.isTake ? 0 : 1;
+        const ordered = rawDots.map((d, i) => ({ d, i })).sort((a, b) => layer(a.d) - layer(b.d));
+
+        return ordered.map(({ d: dot, i }) => {
+          const cx = toSvgX(dot.px), cy = toSvgY(dot.pz);
+          const col = pitchColors(dot.pitchType).color;
+          let visual: React.ReactNode;
+          if (dot.isWhiff) {
+            const s = xS;
+            visual = (<><line x1={cx-s} y1={cy-s} x2={cx+s} y2={cy+s} stroke="#000" strokeWidth={xOut} opacity="0.9"/>
+              <line x1={cx+s} y1={cy-s} x2={cx-s} y2={cy+s} stroke="#000" strokeWidth={xOut} opacity="0.9"/>
+              <line x1={cx-s} y1={cy-s} x2={cx+s} y2={cy+s} stroke={col} strokeWidth={xIn} opacity="0.95"/>
+              <line x1={cx+s} y1={cy-s} x2={cx-s} y2={cy+s} stroke={col} strokeWidth={xIn} opacity="0.95"/></>);
+          } else if (dot.isBarrel) {
+            visual = (<><text x={cx} y={cy+fs*0.4} textAnchor="middle" fontSize={fs} fontWeight="bold" fill="#000" stroke="#000" strokeWidth={dense ? 3 : 4} strokeLinejoin="round" opacity="0.9">B</text>
+              <text x={cx} y={cy+fs*0.4} textAnchor="middle" fontSize={fs} fontWeight="bold" fill="url(#wfireGrad)" opacity="0.95">B</text></>);
+          } else if (dot.isSwing && !dot.isWhiff && dot.exitVelo !== null && dot.exitVelo >= 95) {
+            visual = <text x={cx} y={cy+fs*0.4} textAnchor="middle" fontSize={fs} opacity="0.95">🔥</text>;
+          } else if (dot.isTake) {
+            visual = <circle cx={cx} cy={cy} r={dotR} fill="none" stroke={col} strokeWidth={dense ? 1.1 : 1.5} opacity={takeOpacity}/>;
+          } else {
+            visual = <circle cx={cx} cy={cy} r={dotR} fill={col} fillOpacity={swingOpacity} stroke="#000" strokeWidth={dense ? 0.5 : 0.6} strokeOpacity={dense ? 0.5 : 0.8}/>;
+          }
+          return <g key={i}>{visual}</g>;
+        });
+      })()}
       {(() => { const lx=(size-188)/2; return (<>
         <circle cx={lx+4} cy={size-10} r="3" fill="#555" opacity="0.8"/>
         <text x={lx+10} y={size-7} fontSize="7.5" fill="#000">swing</text>
