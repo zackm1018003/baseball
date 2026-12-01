@@ -695,7 +695,8 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const playerId     = searchParams.get('playerId');
   const season       = searchParams.get('season') ?? new Date().getFullYear().toString();
-  // Optional: caller can force a specific level. 1=MLB 11=AAA 12=AA 13=High-A 14=Low-A 16=FCL 17=ACL
+  // Optional: caller can force a specific level. 1=MLB 11=AAA 12=AA 13=High-A 14=Low-A 16=FCL
+  // 17=other winter leagues (AFL etc.)  131=LIDOM (pseudo-id: really sportId 17 filtered to leagueId 131)
   const sportIdParam = searchParams.get('sportId');
   const requestedSportId = sportIdParam ? parseInt(sportIdParam) : null;
   // statcastOnly=true: skip the slow live-feed aggregation and return only Savant CSV metrics.
@@ -706,7 +707,7 @@ export async function GET(request: NextRequest) {
 
   try {
     // ── 1. Player bio ────────────────────────────────────────────────────────
-    const personData = await fetchJSON(`${MLB_API}/people/${playerId}`).catch(() => null);
+    const personData = await fetchJSON(`${MLB_API}/people/${playerId}?hydrate=currentTeam`).catch(() => null);
     const person = personData?.people?.[0];
 
     // ── 2. Season totals — fetch all levels in parallel to build level switcher ──
@@ -723,13 +724,27 @@ export async function GET(request: NextRequest) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const pickSplit = (d: any) => d?.stats?.[0]?.splits?.[0];
 
+    // sportId 17 (Winter Leagues) returns one split per league. Pull LIDOM (leagueId 131)
+    // out as its own level; anything else (AFL etc.) stays under sportId 17.
+    const LIDOM_ID = 131;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const winterSplits: any[] = aclSeason?.stats?.[0]?.splits ?? [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const lidomSplit = winterSplits.find((s: any) => s.league?.id === LIDOM_ID);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const otherWinterSplit = winterSplits.find((s: any) => s.league?.id !== LIDOM_ID);
+    const lidomSeason = lidomSplit ? { stats: [{ splits: [lidomSplit] }] } : null;
+    const otherWinterSeason = otherWinterSplit ? { stats: [{ splits: [otherWinterSplit] }] } : null;
+    const otherWinterLabel = otherWinterSplit?.league?.id === 119 ? 'AFL' : 'Winter';
+
     const hasMLB   = !!pickSplit(mlbSeason);
     const hasAAA   = !!pickSplit(aaaSeason);
     const hasAA    = !!pickSplit(aaSeason);
     const hasHighA = !!pickSplit(highASeason);
     const hasLowA  = !!pickSplit(lowASeason);
     const hasFCL   = !!pickSplit(fclSeason);
-    const hasACL   = !!pickSplit(aclSeason);
+    const hasACL   = !!otherWinterSplit;
+    const hasLIDOM = !!lidomSplit;
 
     // Build available-level list for the UI switcher (only levels with data)
     const availableLevels = [
@@ -739,7 +754,8 @@ export async function GET(request: NextRequest) {
       ...(hasHighA ? [{ sportId: 13, label: 'High-A' }] : []),
       ...(hasLowA  ? [{ sportId: 14, label: 'Low-A'  }] : []),
       ...(hasFCL   ? [{ sportId: 16, label: 'FCL'    }] : []),
-      ...(hasACL   ? [{ sportId: 17, label: 'ACL'    }] : []),
+      ...(hasACL   ? [{ sportId: 17, label: otherWinterLabel }] : []),
+      ...(hasLIDOM ? [{ sportId: LIDOM_ID, label: 'LIDOM' }] : []),
     ];
 
     // Select active level: honour explicit request when data exists, else pick the level
@@ -757,7 +773,8 @@ export async function GET(request: NextRequest) {
     else if (requestedSportId === 13 && hasHighA) { activeSportId = 13; seasonSplit = pickSplit(highASeason); level = 'High-A'; }
     else if (requestedSportId === 14 && hasLowA)  { activeSportId = 14; seasonSplit = pickSplit(lowASeason);  level = 'Low-A';  }
     else if (requestedSportId === 16 && hasFCL)   { activeSportId = 16; seasonSplit = pickSplit(fclSeason);   level = 'FCL';    }
-    else if (requestedSportId === 17 && hasACL)   { activeSportId = 17; seasonSplit = pickSplit(aclSeason);   level = 'ACL';    }
+    else if (requestedSportId === 17 && hasACL)   { activeSportId = 17; seasonSplit = otherWinterSplit;       level = otherWinterLabel; }
+    else if (requestedSportId === LIDOM_ID && hasLIDOM) { activeSportId = LIDOM_ID; seasonSplit = lidomSplit; level = 'LIDOM'; }
     else {
       // Auto-detect: pick the level with the most plate appearances
       const candidates = [
@@ -767,9 +784,10 @@ export async function GET(request: NextRequest) {
         { id: 13, has: hasHighA, pa: paOf(highASeason), d: highASeason, lbl: 'High-A' },
         { id: 14, has: hasLowA,  pa: paOf(lowASeason),  d: lowASeason,  lbl: 'Low-A'  },
         { id: 16, has: hasFCL,   pa: paOf(fclSeason),   d: fclSeason,   lbl: 'FCL'    },
-        { id: 17, has: hasACL,   pa: paOf(aclSeason),   d: aclSeason,   lbl: 'ACL'    },
+        { id: 17, has: hasACL,   pa: paOf(otherWinterSeason), d: otherWinterSeason, lbl: otherWinterLabel },
+        { id: LIDOM_ID, has: hasLIDOM, pa: paOf(lidomSeason), d: lidomSeason, lbl: 'LIDOM' },
       ].filter(c => c.has).sort((a, b) => b.pa - a.pa);
-      const primary = candidates[0] ?? { id: 17, d: aclSeason, lbl: 'ACL' };
+      const primary = candidates[0] ?? { id: 17, d: otherWinterSeason, lbl: otherWinterLabel };
       activeSportId = primary.id;
       seasonSplit   = pickSplit(primary.d);
       level         = primary.lbl;
@@ -783,15 +801,23 @@ export async function GET(request: NextRequest) {
     // The /teams/{id} endpoint reliably includes parentOrgId for MiLB teams and
     // sport.id for MLB teams — much more dependable than the person.currentTeam object.
     const splitTeamId: number | null = seasonSplit?.team?.id ?? null;
+    // LIDOM is a pseudo-level: query the real Winter Leagues sportId, then keep only
+    // LIDOM rows (or only non-LIDOM rows for the other winter-league tab).
+    const apiSportId = activeSportId === LIDOM_ID ? 17 : activeSportId;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const keepLeague = (s: any) =>
+      activeSportId === LIDOM_ID ? s?.league?.id === LIDOM_ID
+      : activeSportId === 17     ? s?.league?.id == null || s.league.id !== LIDOM_ID
+      : true;
     const [activeLog, teamInfo, vsHandSplits] = await Promise.all([
-      fetchJSON(`${MLB_API}/people/${playerId}/stats?stats=gameLog&group=hitting&season=${season}&sportId=${activeSportId}`).catch(() => null),
+      fetchJSON(`${MLB_API}/people/${playerId}/stats?stats=gameLog&group=hitting&season=${season}&sportId=${apiSportId}`).catch(() => null),
       splitTeamId ? fetchJSON(`${MLB_API}/teams/${splitTeamId}`).catch(() => null) : Promise.resolve(null),
-      fetchJSON(`${MLB_API}/people/${playerId}/stats?stats=statSplits&group=hitting&season=${season}&sitCodes=vl,vr&sportId=${activeSportId}`).catch(() => null),
+      fetchJSON(`${MLB_API}/people/${playerId}/stats?stats=statSplits&group=hitting&season=${season}&sitCodes=vl,vr&sportId=${apiSportId}`).catch(() => null),
     ]);
 
     // vs LHP / vs RHP splits (same level as the active stats block)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const vsHandSplitList: any[] = vsHandSplits?.stats?.[0]?.splits ?? [];
+    const vsHandSplitList: any[] = (vsHandSplits?.stats?.[0]?.splits ?? []).filter(keepLeague);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const findHandSplit = (code: string) => vsHandSplitList.find((s: any) => s.split?.code === code)?.stat ?? null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -820,9 +846,12 @@ export async function GET(request: NextRequest) {
 
     // Build the mlbstatic.com team logo ID
     const t = teamInfo?.teams?.[0];
+    // Winter-league clubs (LIDOM, AFL…) report a non-MLB parentOrgId (e.g. 11), which
+    // isn't a real team logo — use the player's own MLB organization instead.
+    const isWinter = activeSportId === 17 || activeSportId === LIDOM_ID;
     const teamLogoId: number | null =
       // MiLB teams: parentOrgId points to the parent MLB club
-      Number(t?.parentOrgId || 0) ||
+      (isWinter ? 0 : Number(t?.parentOrgId || 0)) ||
       // MLB teams: sport.id === 1, use the team's own id
       (t?.sport?.id === 1 ? Number(t?.id || 0) || null : null) ||
       // last-resort: person.currentTeam (may lack parentOrgId on basic endpoint)
@@ -831,7 +860,7 @@ export async function GET(request: NextRequest) {
       null;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const allSplits: any[] = activeLog?.stats?.[0]?.splits ?? [];
+    const allSplits: any[] = (activeLog?.stats?.[0]?.splits ?? []).filter(keepLeague);
 
     const games = allSplits.map(s => ({
       date:     s.date || s.game?.gameDate?.slice(0, 10) || '',

@@ -350,7 +350,7 @@ function getApproachBase(catKey: string, statKey: string, level: string | null |
   const l = (level ?? '').toLowerCase();
   let adj = 0;
   const isC = statKey === 'contactPct', isQ = statKey === 'chasePct';
-  if      (l.includes('aaa') || l.includes('pcl') || l.includes('intl'))                                              { if (isC) adj=-1;  if (isQ) adj=1;  }
+  if      (l.includes('aaa') || l.includes('pcl') || l.includes('intl') || l.includes('lidom'))                        { if (isC) adj=-1;  if (isQ) adj=1;  }
   else if (l.includes('aa')  || l.includes('double'))                                                                  { if (isC) adj=-2;  if (isQ) adj=2;  }
   else if (l.includes('high') || l.includes('florida state') || l.includes('california') || l.includes('texas league')){ if (isC) adj=-3;  if (isQ) adj=3;  }
   else if (l.includes('low')  || l.includes('midwest') || l.includes('south atlantic'))                                { if (isC) adj=-4;  if (isQ) adj=3;  }
@@ -545,7 +545,8 @@ const LG_ROOKIE: LGBaselines = {
 function getLG(level: string | null | undefined): LGBaselines {
   if (!level) return LG_MLB;
   const l = level.toLowerCase();
-  if (l.includes('aaa') || l.includes('triple') || l.includes('pcl') || l.includes('international')) return LG_AAA;
+  // LIDOM: winter-league rosters are mostly AAA/MLB-fringe players — use AAA baselines
+  if (l.includes('aaa') || l.includes('triple') || l.includes('pcl') || l.includes('international') || l.includes('lidom')) return LG_AAA;
   if (l.includes(' aa') || l.includes('double-a') || l.includes('double a') || l === 'aa') return LG_AA;
   if (l.includes('high') || l.includes('a+') || l.includes('high-a') || l.includes('florida state')) return LG_HIGH_A;
   if (l.includes('low') || l.includes('single-a') || l.includes('single a')) return LG_LOW_A;
@@ -1470,7 +1471,7 @@ export default function HitterSeasonPage({ params }: SeasonPageProps) {
     // AAA: measured directly from all-AAA full-season hitters (top-10% EV distribution:
     // mean ~105.6, sd ~2.8). The MLB-scaled estimate ran ~1 mph high with too wide an sd,
     // which understated AAA EV90 percentiles.
-    if (l.includes('aaa') || l.includes('pcl') || l.includes('intl')) return { mean: 105.6, std: 2.9 };
+    if (l.includes('aaa') || l.includes('pcl') || l.includes('intl') || l.includes('lidom')) return { mean: 105.6, std: 2.9 };
     let delta = 0;
     if      (l.includes('aa') || l.includes('double'))                                     delta = 2.0;
     else if (l.includes('high') || l.includes('florida state') || l.includes('california') || l.includes('texas league') || l.includes('southern league')) delta = 3.5;
@@ -1482,7 +1483,7 @@ export default function HitterSeasonPage({ params }: SeasonPageProps) {
     const l = (data?.level ?? '').toLowerCase();
     // AAA: measured from all-AAA full-season hitters (avg LA on 95+ contact:
     // mean ~10.8°, sd ~4.9°). The MLB-scaled estimate had too high a mean / too wide an sd.
-    if (l.includes('aaa') || l.includes('pcl') || l.includes('intl')) return { mean: 10.8, std: 4.9 };
+    if (l.includes('aaa') || l.includes('pcl') || l.includes('intl') || l.includes('lidom')) return { mean: 10.8, std: 4.9 };
     let delta = 0;
     if      (l.includes('aa') || l.includes('double'))                                     delta = 1.0;
     else if (l.includes('high') || l.includes('florida state') || l.includes('california') || l.includes('texas league') || l.includes('southern league')) delta = 1.5;
